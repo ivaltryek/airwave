@@ -1,0 +1,496 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Airwave</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg: #07080d;
+  --surface: #10131c;
+  --line: #222738;
+  --line-bright: #39415c;
+  --text: #eceada;
+  --muted: #7d8299;
+  --onair: #ff3b30;
+  --standby: #ffb454;
+}
+* { box-sizing: border-box; margin: 0; padding: 0; }
+html, body { height: 100%; }
+body {
+  font-family: "Space Grotesk", system-ui, sans-serif;
+  color: var(--text);
+  background:
+    radial-gradient(1000px 500px at 50% -180px, #131a2e 0%, transparent 60%),
+    radial-gradient(800px 500px at 85% 110%, #140f1a 0%, transparent 55%),
+    var(--bg);
+  display: flex;
+  justify-content: center;
+  overflow-x: hidden;
+}
+/* film grain over everything */
+body::after {
+  content: "";
+  position: fixed;
+  inset: -50%;
+  pointer-events: none;
+  z-index: 50;
+  opacity: .05;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+/* faint dot grid */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image: radial-gradient(var(--line) 1px, transparent 1px);
+  background-size: 34px 34px;
+  opacity: .25;
+  -webkit-mask-image: radial-gradient(700px 460px at 50% 30%, transparent 30%, #000 90%);
+          mask-image: radial-gradient(700px 460px at 50% 30%, transparent 30%, #000 90%);
+}
+.frame {
+  width: min(1140px, 100%);
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+  padding: 0 22px 30px;
+  position: relative;
+  z-index: 1;
+}
+
+header {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 22px 2px 18px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: .32em;
+}
+.bars { display: flex; align-items: flex-end; gap: 2.5px; height: 16px; }
+.bars i {
+  width: 3px;
+  border-radius: 2px;
+  background: var(--muted);
+  height: 30%;
+  transition: background .4s;
+}
+.bars i:nth-child(2) { height: 60%; }
+.bars i:nth-child(3) { height: 100%; }
+.bars i:nth-child(4) { height: 45%; }
+.live-mode .bars i { background: var(--onair); animation: eq 1.1s ease-in-out infinite; }
+.live-mode .bars i:nth-child(2) { animation-delay: .15s; }
+.live-mode .bars i:nth-child(3) { animation-delay: .3s; }
+.live-mode .bars i:nth-child(4) { animation-delay: .45s; }
+@keyframes eq { 50% { transform: scaleY(.4); } }
+.bars i { transform-origin: bottom; }
+
+.room {
+  font-family: "Space Mono", monospace;
+  font-size: 11px;
+  letter-spacing: .12em;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 4px 12px;
+}
+.tally {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-family: "Space Mono", monospace;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .28em;
+  text-indent: .28em;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 8px 16px;
+  transition: all .35s;
+}
+.tally .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
+.tally.wait { color: var(--standby); border-color: color-mix(in srgb, var(--standby) 40%, transparent); }
+.tally.wait .dot { background: var(--standby); box-shadow: 0 0 12px var(--standby); animation: pulse 2.2s ease-in-out infinite; }
+.tally.live {
+  color: #fff;
+  background: color-mix(in srgb, var(--onair) 88%, #000);
+  border-color: var(--onair);
+  box-shadow: 0 0 30px color-mix(in srgb, var(--onair) 45%, transparent);
+}
+.tally.live .dot { background: #fff; box-shadow: 0 0 8px #fff; animation: pulse 1.4s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+
+/* ---- the stage ---- */
+.stage-wrap { position: relative; padding: 14px; }
+/* viewfinder corner brackets */
+.stage-wrap::before, .stage-wrap::after,
+.stage-wrap .corner::before, .stage-wrap .corner::after {
+  content: "";
+  position: absolute;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--line-bright);
+  transition: border-color .6s;
+}
+.stage-wrap::before { top: 0; left: 0; border-right: 0; border-bottom: 0; }
+.stage-wrap::after { top: 0; right: 0; border-left: 0; border-bottom: 0; }
+.stage-wrap .corner::before { bottom: 0; left: 0; border-right: 0; border-top: 0; }
+.stage-wrap .corner::after { bottom: 0; right: 0; border-left: 0; border-top: 0; }
+.live-mode .stage-wrap::before, .live-mode .stage-wrap::after,
+.live-mode .stage-wrap .corner::before, .live-mode .stage-wrap .corner::after {
+  border-color: var(--onair);
+}
+.stage {
+  position: relative;
+  border-radius: 10px;
+  overflow: hidden;
+  background: #000;
+  border: 1px solid var(--line);
+  aspect-ratio: 16 / 9;
+  transition: box-shadow 1s, border-color 1s;
+}
+.live-mode .stage {
+  border-color: #2c3350;
+  box-shadow:
+    0 0 120px 8px rgba(120, 160, 255, .09),
+    0 30px 80px -20px rgba(0, 0, 0, .8);
+}
+video { width: 100%; height: 100%; display: block; background: #000; }
+
+/* timecode chip inside stage when live */
+.timecode {
+  position: absolute;
+  left: 14px;
+  bottom: 12px;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  font-family: "Space Mono", monospace;
+  font-size: 12px;
+  letter-spacing: .1em;
+  color: #fff;
+  background: rgba(0, 0, 0, .55);
+  border: 1px solid rgba(255, 255, 255, .14);
+  backdrop-filter: blur(6px);
+  border-radius: 6px;
+  padding: 5px 10px;
+}
+.timecode::before {
+  content: "";
+  width: 7px; height: 7px; border-radius: 50%;
+  background: var(--onair);
+  box-shadow: 0 0 8px var(--onair);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+.live-mode .timecode { display: flex; }
+
+/* ---- standby screen ---- */
+.placeholder {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  padding: 24px;
+  overflow: hidden;
+  background:
+    repeating-linear-gradient(0deg, transparent 0 3px, rgba(255,255,255,.015) 3px 4px),
+    radial-gradient(120% 90% at 50% 0%, #10141f 0%, #08090e 70%);
+}
+.live-mode .placeholder { display: none; }
+.placeholder .ghost {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-weight: 700;
+  font-size: clamp(64px, 13vw, 170px);
+  letter-spacing: .08em;
+  color: transparent;
+  -webkit-text-stroke: 1px rgba(125, 130, 153, .16);
+  user-select: none;
+  white-space: nowrap;
+}
+.placeholder .lamp {
+  width: 13px; height: 13px; border-radius: 50%;
+  background: var(--standby);
+  box-shadow: 0 0 20px var(--standby);
+  animation: pulse 2.2s ease-in-out infinite;
+  margin-bottom: 6px;
+}
+.placeholder h1 {
+  font-size: clamp(24px, 4vw, 38px);
+  font-weight: 700;
+  letter-spacing: .01em;
+  position: relative;
+}
+.placeholder p {
+  color: var(--muted);
+  font-size: 14.5px;
+  max-width: 46ch;
+  line-height: 1.55;
+  position: relative;
+}
+/* sweeping scanline */
+.placeholder::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; height: 90px; top: -90px;
+  background: linear-gradient(180deg, transparent, rgba(160, 190, 255, .045), transparent);
+  animation: sweep 5s linear infinite;
+}
+@keyframes sweep { to { transform: translateY(calc(100vh)); } }
+
+/* ---- controls ---- */
+.controls {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 18px 14px 0;
+  flex-wrap: wrap;
+}
+button {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: .02em;
+  padding: 11px 24px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: var(--text);
+  color: #0a0b10;
+  cursor: pointer;
+  transition: transform .08s, box-shadow .25s, background .25s;
+}
+button:hover { background: #fff; box-shadow: 0 0 24px rgba(236, 234, 218, .18); }
+button:active { transform: scale(.97); }
+button.ghost { background: transparent; color: var(--text); border-color: var(--line-bright); }
+button.ghost:hover { background: var(--surface); box-shadow: none; }
+:focus-visible { outline: 2px solid var(--standby); outline-offset: 3px; }
+
+.telemetry {
+  margin-left: auto;
+  font-family: "Space Mono", monospace;
+  font-size: 11.5px;
+  letter-spacing: .03em;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+footer {
+  margin-top: auto;
+  padding: 26px 14px 0;
+  font-family: "Space Mono", monospace;
+  font-size: 10.5px;
+  letter-spacing: .18em;
+  color: color-mix(in srgb, var(--muted) 60%, transparent);
+  text-align: center;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bars i, .tally .dot, .placeholder .lamp, .timecode::before { animation: none !important; }
+  .placeholder::after { display: none; }
+}
+@media (max-width: 640px) {
+  .frame { padding: 0 10px 18px; }
+  .stage-wrap { padding: 10px; }
+  .telemetry { margin-left: 0; width: 100%; }
+  .room { display: none; }
+}
+</style>
+</head>
+<body>
+<div class="frame">
+  <header>
+    <span class="brand"><span class="bars"><i></i><i></i><i></i><i></i></span>AIRWAVE</span>
+    <span class="room" id="roomTag"></span>
+    <span class="tally" id="tally"><span class="dot"></span><span id="tallyText">CONNECTING</span></span>
+  </header>
+  <div class="stage-wrap"><span class="corner"></span>
+    <div class="stage" id="stage">
+      <video id="player" autoplay muted playsinline></video>
+      <span class="timecode" id="timecode">00:00:00</span>
+      <div class="placeholder">
+        <span class="ghost" id="ghost">NO SIGNAL</span>
+        <div class="lamp"></div>
+        <h1 id="phTitle">Connecting</h1>
+        <p id="phText">Reaching the server…</p>
+      </div>
+    </div>
+  </div>
+  <div class="controls">
+    <button id="unmute">Unmute</button>
+    <button id="fullscreen" class="ghost">Fullscreen</button>
+    <span class="telemetry" id="stats"></span>
+  </div>
+  <footer>PEER TO PEER · NO SERVER IN BETWEEN · JUST US</footer>
+</div>
+<script>
+const params = new URLSearchParams(location.search);
+const room = params.get('room') || 'main';
+const player = document.getElementById('player');
+const tally = document.getElementById('tally');
+const tallyText = document.getElementById('tallyText');
+const phTitle = document.getElementById('phTitle');
+const phText = document.getElementById('phText');
+const timecodeEl = document.getElementById('timecode');
+document.getElementById('roomTag').textContent = 'room · ' + room;
+
+let ws = null;
+let pc = null;
+let pendingCandidates = [];
+let liveSince = null;
+
+function setState(mode, label, title, text) {
+  console.log('[airwave] state:', mode || 'off', '-', label);
+  document.title = mode === 'live' ? '🔴 Airwave — live' : 'Airwave';
+  tally.className = 'tally' + (mode ? ' ' + mode : '');
+  tallyText.textContent = label;
+  document.body.classList.toggle('live-mode', mode === 'live');
+  if (mode === 'live' && !liveSince) liveSince = Date.now();
+  if (mode !== 'live') liveSince = null;
+  if (title) phTitle.textContent = title;
+  if (text) phText.textContent = text;
+}
+
+setInterval(() => {
+  if (!liveSince) return;
+  const s = Math.floor((Date.now() - liveSince) / 1000);
+  const pad = (n) => String(n).padStart(2, '0');
+  timecodeEl.textContent = `${pad(Math.floor(s / 3600))}:${pad(Math.floor(s / 60) % 60)}:${pad(s % 60)}`;
+}, 1000);
+
+function send(data) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'signal', data }));
+  }
+}
+
+function teardown(title, text) {
+  if (pc) { pc.close(); pc = null; }
+  pendingCandidates = [];
+  player.srcObject = null;
+  setState('wait', 'STAND BY', title, text);
+}
+
+async function handleSignal(data) {
+  if (data.bye) {
+    teardown('Stream ended', 'The host stopped sharing. Playback resumes on its own if they start again.');
+    return;
+  }
+  if (data.sdp) {
+    // A fresh offer always means a fresh connection (host restarted the stream).
+    if (pc) pc.close();
+    pendingCandidates = [];
+    // Set the interim state BEFORE negotiation: ontrack fires during
+    // setRemoteDescription and flips us to LIVE — nothing may run after
+    // it that would stomp that state.
+    setState('wait', 'CONNECTING', 'Stream found', 'Connecting to the host…');
+    pc = new RTCPeerConnection({
+      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+    });
+    pc.ontrack = (e) => {
+      player.srcObject = e.streams[0];
+      setState('live', 'ON AIR');
+      player.play().catch(() => {});
+    };
+    pc.onicecandidate = (e) => { if (e.candidate) send({ candidate: e.candidate }); };
+    pc.onconnectionstatechange = () => {
+      if (pc && ['failed', 'disconnected'].includes(pc.connectionState)) {
+        setState('wait', 'STAND BY', 'Connection lost', 'Trying to get the stream back…');
+      }
+    };
+    await pc.setRemoteDescription(data.sdp);
+    const answer = await pc.createAnswer();
+    await pc.setLocalDescription(answer);
+    send({ sdp: pc.localDescription });
+    for (const c of pendingCandidates) await pc.addIceCandidate(c);
+    pendingCandidates = [];
+  } else if (data.candidate) {
+    if (pc && pc.remoteDescription) await pc.addIceCandidate(data.candidate);
+    else pendingCandidates.push(data.candidate);
+  }
+}
+
+function connectWS() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ type: 'join', room, role: 'viewer' }));
+    setState('wait', 'STAND BY', 'Waiting for the host', 'Playback starts on its own when the stream goes live.');
+  };
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.type === 'signal') handleSignal(m.data);
+    if (m.type === 'host-left') teardown('Host is offline', 'This page keeps watching for them to come back.');
+  };
+  ws.onclose = () => {
+    if (pc) { pc.close(); pc = null; }
+    pendingCandidates = [];
+    player.srcObject = null;
+    setState('', 'RECONNECTING', 'Connection lost', 'Reaching the server again…');
+    setTimeout(connectWS, 1500);
+  };
+}
+
+// If autoplay ever gets interrupted (stream restarts, tab backgrounded),
+// nudge playback back to life instead of sitting on a black frame.
+player.addEventListener('loadedmetadata', () => player.play().catch(() => {}));
+setInterval(() => {
+  if (player.srcObject && player.paused) player.play().catch(() => {});
+}, 2000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && player.srcObject) player.play().catch(() => {});
+});
+
+document.getElementById('unmute').onclick = () => {
+  player.muted = !player.muted;
+  document.getElementById('unmute').textContent = player.muted ? 'Unmute' : 'Mute';
+  if (player.srcObject) player.play().catch(() => {});
+};
+document.getElementById('fullscreen').onclick = () => player.requestFullscreen();
+
+// Live telemetry: what is actually arriving on the wire.
+const statsEl = document.getElementById('stats');
+let lastBytes = 0, lastTime = 0;
+setInterval(async () => {
+  if (!pc || pc.connectionState !== 'connected') { statsEl.textContent = ''; lastBytes = 0; return; }
+  const report = await pc.getStats();
+  let line = '';
+  for (const st of report.values()) {
+    if (st.type === 'inbound-rtp' && st.kind === 'video') {
+      const now = st.timestamp;
+      const kbps = lastTime ? Math.round((st.bytesReceived - lastBytes) * 8 / (now - lastTime)) : 0;
+      lastBytes = st.bytesReceived; lastTime = now;
+      line = `${st.frameWidth}×${st.frameHeight} @ ${st.framesPerSecond ?? '?'}fps · ${kbps} kbps`;
+      if (st.packetsLost > 0) line += ` · lost: ${st.packetsLost}`;
+    }
+  }
+  const transport = [...report.values()].find(s => s.type === 'transport');
+  const pair = report.get(transport?.selectedCandidatePairId);
+  if (pair) {
+    const local = report.get(pair.localCandidateId);
+    line += ` · path: ${local?.candidateType}`;
+    if (pair.currentRoundTripTime != null) line += `, rtt ${Math.round(pair.currentRoundTripTime * 1000)}ms`;
+  }
+  if (line) statsEl.textContent = line;
+}, 1000);
+
+connectWS();
+</script>
+</body>
+</html>

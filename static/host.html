@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Airwave — host</title>
+<link rel="stylesheet" href="/common.css">
+</head>
+<body>
+<header>
+  <h1>Airwave — host</h1>
+  <span id="status">connecting…</span>
+</header>
+<main>
+  <div class="row">
+    <button id="start">Start sharing</button>
+    <button id="stop" class="secondary" disabled>Stop</button>
+    <select id="quality" title="Stream quality"></select>
+    <span class="hint"><span id="viewers">0</span> watching</span>
+  </div>
+  <video id="preview" autoplay muted playsinline></video>
+  <p class="hint" id="stats"></p>
+  <p class="hint">Share this link with viewers: <code id="link"></code></p>
+</main>
+<script>
+const params = new URLSearchParams(location.search);
+const room = params.get('room') || 'main';
+const key = params.get('key') || '';
+const statusEl = document.getElementById('status');
+const viewersEl = document.getElementById('viewers');
+const linkEl = document.getElementById('link');
+
+linkEl.textContent = location.origin + (room === 'main' ? '/' : '/?room=' + room);
+
+// Quality presets: capture constraints + encoder bitrate cap.
+// One encode is fanned out by the server, so this also sets the
+// per-viewer bandwidth cost.
+const QUALITIES = {
+  '1080p60': { width: 1920, height: 1080, frameRate: 60, maxBitrate: 8_000_000 },
+  '1080p30': { width: 1920, height: 1080, frameRate: 30, maxBitrate: 5_000_000 },
+  '720p60':  { width: 1280, height: 720,  frameRate: 60, maxBitrate: 4_500_000 },
+  '720p30':  { width: 1280, height: 720,  frameRate: 30, maxBitrate: 2_500_000 },
+  '480p30':  { width: 854,  height: 480,  frameRate: 30, maxBitrate: 1_200_000 },
+};
+const qualityEl = document.getElementById('quality');
+for (const [name, q] of Object.entries(QUALITIES)) {
+  const opt = document.createElement('option');
+  opt.value = name;
+  opt.textContent = `${name} · ~${Math.round(q.maxBitrate / 1e6)} Mbps/viewer`;
+  qualityEl.appendChild(opt);
+}
+qualityEl.value = localStorage.getItem('airwave-quality') || '1080p60';
+if (!QUALITIES[qualityEl.value]) qualityEl.value = '1080p60';
+const quality = () => QUALITIES[qualityEl.value];
+
+let ws = null;
+let pc = null;                 // one connection: browser -> local SFU
+let stream = null;
+let pendingCandidates = [];
+const viewers = new Set();
+
+function setStatus(text, live) {
+  statusEl.textContent = text;
+  statusEl.classList.toggle('live', !!live);
+}
+
+function send(data) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'signal', data }));
+  }
+}
+
+function connectWS() {
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  ws = new WebSocket(`${proto}://${location.host}/ws`);
+  ws.onopen = () => {
+    ws.send(JSON.stringify({ type: 'join', room, role: 'host', key }));
+    setStatus('idle');
+    // A reconnect after the server restarted means our old session is gone.
+    if (stream) publish();
+  };
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.type === 'error') {
+      setStatus('rejected: ' + JSON.parse(m.data));
+      ws.onclose = null;
+      ws.close();
+      return;
+    }
+    if (m.type === 'kicked') {
+      // Another host page took the room — stand down instead of fighting it.
+      ws.onclose = null;
+      ws.close();
+      if (pc) { pc.close(); pc = null; }
+      if (stream) { for (const t of stream.getTracks()) t.stop(); stream = null; }
+      document.getElementById('preview').srcObject = null;
+      document.getElementById('start').disabled = true;
+      document.getElementById('stop').disabled = true;
+      setStatus('another host page took over — close it or reload this one');
+      return;
+    }
+    if (m.type === 'viewer-joined') { viewers.add(m.id); viewersEl.textContent = viewers.size; }
+    if (m.type === 'viewer-left') { viewers.delete(m.id); viewersEl.textContent = viewers.size; }
+    if (m.type === 'signal') handleSignal(m.data);
+  };
+  ws.onclose = () => {
+    setStatus('reconnecting…');
+    setTimeout(connectWS, 1500);
+  };
+}
+
+async function handleSignal(data) {
+  if (!pc) return;
+  if (data.sdp) {
+    await pc.setRemoteDescription(data.sdp);
+    for (const c of pendingCandidates) await pc.addIceCandidate(c);
+    pendingCandidates = [];
+  } else if (data.candidate) {
+    if (pc.remoteDescription) await pc.addIceCandidate(data.candidate);
+    else pendingCandidates.push(data.candidate);
+  }
+}
+
+// publish sends the captured stream to the local server, which fans it out.
+async function publish() {
+  if (pc) pc.close();
+  pendingCandidates = [];
+  pc = new RTCPeerConnection({
+    iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+  });
+  for (const track of stream.getTracks()) pc.addTrack(track, stream);
+  applyBitrate();
+  pc.onicecandidate = (e) => { if (e.candidate) send({ candidate: e.candidate }); };
+  pc.onconnectionstatechange = () => {
+    if (!pc) return;
+    if (pc.connectionState === 'connected') setStatus('live', true);
+    if (['failed', 'closed'].includes(pc.connectionState)) setStatus('connection to server lost');
+  };
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  send({ sdp: pc.localDescription });
+}
+
+function applyBitrate() {
+  if (!pc) return;
+  for (const sender of pc.getSenders()) {
+    if (sender.track && sender.track.kind === 'video') {
+      const p = sender.getParameters();
+      p.encodings = [{ maxBitrate: quality().maxBitrate }];
+      sender.setParameters(p).catch(() => {});
+    }
+  }
+}
+
+// Quality can change mid-stream: rescale the capture and retune the
+// encoder in place — no renegotiation, viewers just see it switch.
+qualityEl.onchange = () => {
+  localStorage.setItem('airwave-quality', qualityEl.value);
+  const q = quality();
+  const track = stream?.getVideoTracks()[0];
+  if (track) {
+    track.applyConstraints({
+      width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: q.frameRate },
+    }).catch(() => {});
+  }
+  applyBitrate();
+};
+
+async function startShare() {
+  const q = quality();
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { width: { ideal: q.width }, height: { ideal: q.height }, frameRate: { ideal: q.frameRate } },
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    });
+  } catch {
+    return; // user cancelled the picker
+  }
+  const video = stream.getVideoTracks()[0];
+  video.contentHint = 'motion';
+  video.onended = stopShare; // browser "stop sharing" button
+  document.getElementById('preview').srcObject = stream;
+  document.getElementById('start').disabled = true;
+  document.getElementById('stop').disabled = false;
+  setStatus('publishing…');
+  await publish();
+}
+
+function stopShare() {
+  send({ bye: true });
+  if (pc) { pc.close(); pc = null; }
+  pendingCandidates = [];
+  if (stream) for (const t of stream.getTracks()) t.stop();
+  stream = null;
+  document.getElementById('preview').srcObject = null;
+  document.getElementById('start').disabled = false;
+  document.getElementById('stop').disabled = true;
+  setStatus('idle');
+}
+
+// Live stats: what the capture produces and what the single encode sends.
+const statsEl = document.getElementById('stats');
+let lastBytes = 0, lastTime = 0;
+setInterval(async () => {
+  if (!stream || !pc) { statsEl.textContent = ''; lastBytes = 0; return; }
+  const s = stream.getVideoTracks()[0]?.getSettings() || {};
+  let line = `capture: ${s.width}×${s.height} @ ${Math.round(s.frameRate || 0)}fps`;
+  const report = await pc.getStats();
+  for (const st of report.values()) {
+    if (st.type === 'outbound-rtp' && st.kind === 'video') {
+      const now = st.timestamp;
+      const sent = st.bytesSent - (st.retransmittedBytesSent || 0);
+      const kbps = lastTime ? Math.round((sent - lastBytes) * 8 / (now - lastTime)) : 0;
+      lastBytes = sent; lastTime = now;
+      line += ` · encoding: ${st.frameWidth}×${st.frameHeight} @ ${st.framesPerSecond ?? '?'}fps, ${kbps} kbps`;
+      if (st.qualityLimitationReason && st.qualityLimitationReason !== 'none') {
+        line += ` (limited by: ${st.qualityLimitationReason})`;
+      }
+    }
+  }
+  line += ` · fan-out: ${viewers.size} viewer(s), one encode`;
+  statsEl.textContent = line;
+}, 1000);
+
+document.getElementById('start').onclick = startShare;
+document.getElementById('stop').onclick = stopShare;
+connectWS();
+</script>
+</body>
+</html>
